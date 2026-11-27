@@ -187,7 +187,8 @@ The run summary gets a coverage table: the chunk count of each shard and root. A
 
 | Producer | Shards | Written | Probe files |
 |---|---|---|---|
-| `nymtech/nym` | `nym/docs`, `nym/code` | each push to `develop` | `documentation/mcp-probes/server.json`, `documentation/mcp-probes/retrieval.json` |
+| `nymtech/nym` | `nym/docs` | each push to `develop`, which nym.com/docs is built from | `documentation/mcp-probes/server.json`, `documentation/mcp-probes/retrieval.json` |
+| `nymtech/nym` | `nym/code` | each published `nym-binaries-v*` release, links at the tag | the same |
 | `nymtech/nym-vpn-client` | `nym-vpn-client/docs`, `nym-vpn-client/code` | each published `nym-vpn-v*` release, links at the tag | `.github/indexer/mcp-probes.json` |
 
 The `mcp-checks` workflow runs every producer's probe file, and the store checks, against `https://nym.com/docs/api/mcp` each day, on a dispatch, on a push to `main`, and on each pull request. It blocks no other repository. Outside pull requests, a failure opens or updates the issue "MCP checks failing", a pass closes it, and a Zulip direct message goes out when the checks start failing and on each passing run when the `ZULIP_*` secrets are set. The server can be self-hosted: see the workflow file for its CA, the runner, and the masking of its host name.
@@ -202,7 +203,7 @@ A public repository becomes searchable through the docs MCP server (`search_code
 
 3. **Write the probe file.** In `.github/indexer/mcp-probes.json` (format above), give each root a `path` probe whose query names a symbol that only that root defines, and add a docs probe. The dry run fails when a root has no probe, or a probe is outside `ROOTS`. Add a `store` block (see Store checks) with `ROOTS` as its `roots` and the ref the write tracks.
 
-4. **Choose when it writes.** A repository with a published docs site that is built from a branch writes from that branch on each push (as nym does from `develop`). A repository that users install from releases writes its newest published release, with links at the tag (as nym-vpn-client does). Keep the matching `on:` block and guard step of `cd-retrieval-store.yml`. `ci-retrieval-indexer.yml` runs the type check and the dry run on each pull request, with no secrets.
+4. **Choose when it writes.** A docs shard for a published docs site follows the branch the site is built from, on each push (nym's docs follow `develop`). Code, and docs that users read with a release, follow the newest published release, with links at the tag (nym's code, and both nym-vpn-client shards). Keep the matching `on:` block and guard step of `cd-retrieval-store.yml`. When the shards follow different commits, write each in its own job with its own concurrency group, as nym's `cd-retrieval-store.yml` does, and give `tracks` one value for each modality. `ci-retrieval-indexer.yml` runs the type check and the dry run on each pull request, with no secrets.
 
 5. **Set the secrets and the variable** in the repository's Actions settings. This needs admin on the repository.
 
