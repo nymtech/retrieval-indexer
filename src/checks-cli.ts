@@ -57,15 +57,15 @@ export async function main(argv: string[]): Promise<number> {
     console.error('usage: retrieval-mcp-check <mcp-url> <probe file or URL>...');
     return 2;
   }
-  let files: ProbeFile[];
-  try {
-    files = await Promise.all(sources.map(loadProbeFile));
-  } catch (e) {
-    console.error((e as Error).message);
-    return 2;
-  }
+  // Each file loads on its own: one producer's bad file fails its own check and
+  // does not stop the checks of the others.
+  const loaded = await Promise.allSettled(sources.map(loadProbeFile));
+  const files = loaded.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+  const loadFailures: CheckResult[] = loaded.flatMap((r, i) =>
+    r.status === 'rejected' ? [{ source: sources[i], group: 'Probe file', label: 'load the probe file', status: 'fail' as const, detail: (r.reason as Error).message }] : [],
+  );
   console.log(`MCP endpoint: ${endpoint}`);
-  const results = await runChecks(mcpClient(endpoint, { bypass: process.env.BYPASS }), files);
+  const results = [...loadFailures, ...(await runChecks(mcpClient(endpoint, { bypass: process.env.BYPASS }), files))];
   const store = await runStoreChecks(files);
   results.push(...store.results);
   console.log(formatText(results));
