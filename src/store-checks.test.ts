@@ -60,6 +60,29 @@ describe('storeChecks: freshness', () => {
     expect(r?.status).toBe('pass');
   });
 
+  it('checks each modality against its own tracks value, with one lookup for each', async () => {
+    await write(HEAD, [code('sdk/rust/lib.rs'), code('clients/native/main.rs')]);
+    const calls: string[] = [];
+    const release = 'c'.repeat(40);
+    const split: CommitLookup = {
+      branchHead: async (_github, branch) => (calls.push(branch), { ref: branch, sha: HEAD, since: new Date(NOW - 2 * WRITE_GRACE_MS) }),
+      latestRelease: async () => (calls.push('release'), { ref: 'nym-binaries-v2026.23-jakarta', sha: release, since: new Date(NOW - 2 * WRITE_GRACE_MS) }),
+    };
+    const tracks = { docs: { branch: 'develop' }, code: { release: 'latest' as const } };
+    const { results } = await storeChecks(db, [file({ tracks })], split, NOW);
+    const r = byLabel(results);
+    expect(r['nym/docs is built from develop']?.status).toBe('pass');
+    expect(r['nym/code is built from nym-binaries-v2026.23-jakarta']).toMatchObject({ status: 'fail', detail: expect.stringContaining('built from aaaaaaaaaa, nym-binaries-v2026.23-jakarta is at cccccccccc') });
+    expect(calls.sort()).toEqual(['develop', 'release']);
+  });
+
+  it('fails a shard whose modality has no tracks value', async () => {
+    await write(HEAD, [code('sdk/rust/lib.rs'), code('clients/native/main.rs')]);
+    const r = byLabel((await storeChecks(db, [file({ tracks: { docs: { branch: 'develop' } } })], commits(), NOW)).results);
+    expect(r['nym/code has a tracked commit']).toMatchObject({ status: 'fail', detail: 'the store block\'s "tracks" names no code value' });
+    expect(r['nym/docs is built from develop']?.status).toBe('pass');
+  });
+
   it('fails when the store holds no shard for the repo', async () => {
     const { results } = await storeChecks(db, [file({ repo: 'nym-vpn-client' })], commits(), NOW);
     expect(byLabel(results)['the store holds nym-vpn-client shards']?.status).toBe('fail');
@@ -67,8 +90,9 @@ describe('storeChecks: freshness', () => {
 
   it('fails when the tracked commit cannot be looked up', async () => {
     const broken: CommitLookup = { ...commits(), branchHead: async () => { throw new Error('GitHub /repos/nymtech/nym/commits/develop: HTTP 404'); } };
+    await write(HEAD, [code('sdk/rust/lib.rs'), code('clients/native/main.rs')]);
     const { results } = await storeChecks(db, [file()], broken, NOW);
-    expect(results[0]).toMatchObject({ status: 'fail', detail: 'GitHub /repos/nymtech/nym/commits/develop: HTTP 404' });
+    expect(byLabel(results)['look up the commit nym/code tracks']).toMatchObject({ status: 'fail', detail: 'GitHub /repos/nymtech/nym/commits/develop: HTTP 404' });
   });
 });
 
@@ -125,6 +149,8 @@ describe('parseProbeFile: store', () => {
   it('reads a valid block', () => {
     expect(parse(store).store).toEqual(store);
     expect(parse({ ...store, tracks: { release: 'latest' } }).store?.tracks).toEqual({ release: 'latest' });
+    const split = { docs: { branch: 'develop' }, code: { release: 'latest' } };
+    expect(parse({ ...store, tracks: split }).store?.tracks).toEqual(split);
   });
 
   it.each([
@@ -132,6 +158,9 @@ describe('parseProbeFile: store', () => {
     [{ ...store, github: 'nym' }, '"github"'],
     [{ ...store, tracks: { release: 'newest' } }, '"tracks"'],
     [{ ...store, tracks: { branch: 'develop', release: 'latest' } }, '"tracks"'],
+    [{ ...store, tracks: {} }, '"tracks"'],
+    [{ ...store, tracks: { docs: { branch: 'develop' }, tests: { branch: 'develop' } } }, '"tracks"'],
+    [{ ...store, tracks: { docs: { branch: 'develop' }, code: { release: 'newest' } } }, '"tracks"'],
     [{ ...store, roots: [] }, '"roots"'],
   ])('rejects %j', (s, field) => {
     expect(() => parse(s)).toThrow(field);

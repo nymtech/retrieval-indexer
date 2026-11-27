@@ -26,14 +26,17 @@ export interface Probe {
   advisory?: boolean;
 }
 
+/** A commit a shard is built from: a branch's head, or the newest published release. */
+export type Tracks = { branch: string } | { release: 'latest' };
+
 /** What a producer writes to the store, for the store checks (store-checks.ts). */
 export interface StoreDeclaration {
   /** The `repo` of its shards, for example `nym`. */
   repo: string;
   /** The GitHub repository the shards are built from, `owner/name`. */
   github: string;
-  /** The commit the shards must be built from: a branch's head, or the newest release. */
-  tracks: { branch: string } | { release: 'latest' };
+  /** The commit the shards must be built from: one value for every shard, or one for each modality. */
+  tracks: Tracks | { docs?: Tracks; code?: Tracks };
   /** The code roots the write walks. Each must hold chunks, and no chunk may be outside them. */
   roots: string[];
 }
@@ -109,10 +112,16 @@ function parseStore(store: Partial<StoreDeclaration>, source: string): void {
   const text = (v: unknown) => typeof v === 'string' && v.length > 0;
   if (!text(store.repo)) throw new Error(`${at}: "repo" must be a non-empty string`);
   if (typeof store.github !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(store.github)) throw new Error(`${at}: "github" must be owner/name`);
+  const isTracks = (v: unknown): boolean => {
+    const t = v as Record<string, unknown> | null;
+    if (typeof t !== 'object' || t === null || Object.keys(t).length !== 1) return false;
+    return text(t.branch) || t.release === 'latest';
+  };
   const tracks = store.tracks as Record<string, unknown> | undefined;
-  const branch = tracks && Object.keys(tracks).length === 1 && text(tracks.branch);
-  const release = tracks && Object.keys(tracks).length === 1 && tracks.release === 'latest';
-  if (!branch && !release) throw new Error(`${at}: "tracks" must be {"branch": "<name>"} or {"release": "latest"}`);
+  const perModality = tracks && Object.keys(tracks).length > 0 && Object.entries(tracks).every(([k, v]) => (k === 'docs' || k === 'code') && isTracks(v));
+  if (!isTracks(tracks) && !perModality) {
+    throw new Error(`${at}: "tracks" must be {"branch": "<name>"}, {"release": "latest"}, or one of those for each modality: {"docs": ..., "code": ...}`);
+  }
   if (!Array.isArray(store.roots) || store.roots.length === 0 || !store.roots.every(text)) throw new Error(`${at}: "roots" must be a non-empty list of paths`);
 }
 

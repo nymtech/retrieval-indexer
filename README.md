@@ -133,7 +133,7 @@ Rules for a new migration:
 
 ## Check a deployed MCP endpoint
 
-`retrieval-mcp-check <mcp-url> <probe file or URL>...` runs probe files against a deployed MCP server and exits 1 when a check fails. A Vercel preview needs its bypass token in `$BYPASS`.
+`retrieval-mcp-check <mcp-url> <probe file or URL>...` runs probe files against a deployed MCP server and exits 1 when a check fails. A probe file that does not load or parse is a failed check, and the other files still run. A Vercel preview needs its bypass token in `$BYPASS`.
 
 Each producer keeps its probe file beside its index roots, so one pull request changes a root and its probe. A probe file (format version 1) is JSON:
 
@@ -166,14 +166,14 @@ A probe needs at least one of `match`, `notMatch`, `isError`, `path` or `roundTr
 A probe file can also declare what its producer writes to the store:
 
 ```json
-"store": { "repo": "nym", "github": "nymtech/nym", "tracks": { "branch": "develop" }, "roots": ["sdk/rust", "smolmix"] }
+"store": { "repo": "nym", "github": "nymtech/nym", "tracks": { "docs": { "branch": "develop" }, "code": { "release": "latest" } }, "roots": ["sdk/rust", "smolmix"] }
 ```
 
 | Field | Meaning |
 |---|---|
 | `repo` | The `repo` of the producer's shards |
 | `github` | The GitHub repository the shards are built from, `owner/name` |
-| `tracks` | `{ "branch": "<name>" }`: the shards are built from the branch's head. `{ "release": "latest" }`: from the newest published release |
+| `tracks` | `{ "branch": "<name>" }`: the shards are built from the branch's head. `{ "release": "latest" }`: from the newest published release. One of these applies to every shard of `repo`. For shards that track different commits, give one for each modality: `{ "docs": ..., "code": ... }`. A shard whose modality has no value fails |
 | `roots` | The code roots the write walks. Keep it equal to the producer's own list: its dry run checks this |
 
 With `$RETRIEVAL_STORE_READ_URL` (a read-only role) and `$RETRIEVAL_STORE_CA_CERT` set, `retrieval-mcp-check` also runs these checks for each file with a `store` block. It reads the tracked commit from the GitHub API, with `$GITHUB_TOKEN` when it is set.

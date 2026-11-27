@@ -1010,13 +1010,21 @@ export interface Probe {
 
 One probe. The README [Check a deployed MCP endpoint](../README.md#check-a-deployed-mcp-endpoint) table describes each field.
 
+### `Tracks`
+
+```ts
+export type Tracks = { branch: string } | { release: 'latest' };
+```
+
+A commit that a shard is built from: a branch's head, or the newest published release.
+
 ### `StoreDeclaration`
 
 ```ts
 export interface StoreDeclaration {
   repo: string;
   github: string;
-  tracks: { branch: string } | { release: 'latest' };
+  tracks: Tracks | { docs?: Tracks; code?: Tracks };
   roots: string[];
 }
 ```
@@ -1207,6 +1215,14 @@ export function githubCommits({ token, fetchImpl = fetch }: { token?: string; fe
 ```
 
 A `CommitLookup` over the GitHub REST API, with `token` as a bearer token when it is set. `latestRelease` reads the latest release, then the commit of its tag. Each call throws `GitHub <path>: HTTP <status>` on a response that is not OK.
+
+### `tracksFor`
+
+```ts
+export function tracksFor(store: StoreDeclaration, modality: Modality): Tracks | undefined
+```
+
+The `tracks` value for the shards of one modality: the single value when the block gives one for every shard, or the modality's entry. `undefined` when the block names none for it.
 
 ### `storeChecks`
 
