@@ -6,8 +6,8 @@
  * The output is public (CI logs), so a store error is reported by its code only:
  * a driver message can name the host or its address.
  */
-import type { CheckResult, ProbeFile, StoreDeclaration } from './checks.js';
-import type { Connection } from './store.js';
+import type { CheckResult, ProbeFile, StoreDeclaration, Tracks } from './checks.js';
+import type { Connection, Modality } from './store.js';
 
 /** A commit a producer's shards should be built from, and when it appeared. */
 export interface ExpectedCommit {
@@ -65,29 +65,56 @@ export function githubCommits({ token, fetchImpl = fetch }: { token?: string; fe
   };
 }
 
+/** The `tracks` value for one modality's shards, or undefined when the block names none for it. */
+export function tracksFor(store: StoreDeclaration, modality: Modality): Tracks | undefined {
+  const t = store.tracks;
+  return 'branch' in t || 'release' in t ? t : t[modality];
+}
+
 async function freshness(db: Connection, file: ProbeFile, store: StoreDeclaration, commits: CommitLookup, now: number): Promise<CheckResult[]> {
   const base = { source: file.name, group: 'Store freshness' };
-  let expected: ExpectedCommit;
+  let shards: { shard: string; modality: Modality; source_rev: string | null }[];
   try {
-    expected = 'branch' in store.tracks ? await commits.branchHead(store.github, store.tracks.branch) : await commits.latestRelease(store.github);
-  } catch (e) {
-    return [{ ...base, label: `look up the commit ${store.github} tracks`, status: 'fail', detail: (e as Error).message }];
-  }
-  let shards: { shard: string; source_rev: string | null }[];
-  try {
-    ({ rows: shards } = await db.query<{ shard: string; source_rev: string | null }>('select shard, source_rev from shards where repo = $1 order by shard', [store.repo]));
+    ({ rows: shards } = await db.query<{ shard: string; modality: Modality; source_rev: string | null }>(
+      'select shard, modality, source_rev from shards where repo = $1 order by shard',
+      [store.repo],
+    ));
   } catch (e) {
     return [{ ...base, label: `read the ${store.repo} shards`, status: 'fail', detail: storeError(e) }];
   }
   if (shards.length === 0) return [{ ...base, label: `the store holds ${store.repo} shards`, status: 'fail', detail: `no shard has repo ${store.repo}` }];
-  const young = now - expected.since.getTime() < WRITE_GRACE_MS;
-  return shards.map(({ shard, source_rev }) => {
+  // One lookup for each tracks value, shared by the shards that name it.
+  const lookups = new Map<string, Promise<ExpectedCommit>>();
+  const lookup = (t: Tracks) => {
+    const key = JSON.stringify(t);
+    if (!lookups.has(key)) lookups.set(key, 'branch' in t ? commits.branchHead(store.github, t.branch) : commits.latestRelease(store.github));
+    return lookups.get(key)!;
+  };
+  const results: CheckResult[] = [];
+  for (const { shard, modality, source_rev } of shards) {
+    const tracks = tracksFor(store, modality);
+    if (!tracks) {
+      results.push({ ...base, label: `${shard} has a tracked commit`, status: 'fail', detail: `the store block's "tracks" names no ${modality} value` });
+      continue;
+    }
+    let expected: ExpectedCommit;
+    try {
+      expected = await lookup(tracks);
+    } catch (e) {
+      results.push({ ...base, label: `look up the commit ${shard} tracks`, status: 'fail', detail: (e as Error).message });
+      continue;
+    }
     const label = `${shard} is built from ${expected.ref}`;
-    if (source_rev === expected.sha) return { ...base, label, status: 'pass' as const };
+    if (source_rev === expected.sha) {
+      results.push({ ...base, label, status: 'pass' });
+      continue;
+    }
     const detail = `built from ${short(source_rev)}, ${expected.ref} is at ${short(expected.sha)} since ${expected.since.toISOString()}`;
     // A write for a new commit takes minutes, so a mismatch is only a note at first.
-    return { ...base, label, status: young ? ('note' as const) : ('fail' as const), detail: young ? `${detail}; the write may still be running` : detail };
-  });
+    const young = now - expected.since.getTime() < WRITE_GRACE_MS;
+    results.push({ ...base, label, status: young ? 'note' : 'fail', detail: young ? `${detail}; the write may still be running` : detail });
+  }
+  return results;
 }
 
 async function coverage(db: Connection, file: ProbeFile, store: StoreDeclaration): Promise<{ results: CheckResult[]; rows: CoverageRow[] }> {
