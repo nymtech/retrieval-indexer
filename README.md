@@ -194,6 +194,8 @@ The run summary gets a coverage table: the chunk count of each shard and root. A
 
 The `mcp-checks` workflow runs every producer's probe file, and the store checks, against `https://nym.com/docs/api/mcp` each day, on a dispatch, on a push to `main`, and on each pull request. It blocks no other repository. Outside pull requests, a failure opens or updates the issue "MCP checks failing", a pass closes it, and a Zulip direct message goes out when the checks start failing and on each passing run when the `ZULIP_*` secrets are set. The server can be self-hosted: see the workflow file for its CA, the runner, and the masking of its host name.
 
+When a check fails, follow [Fix a failing MCP check](docs/fix-failing-checks.md). It gives the cause and the fix for each failure message.
+
 ## Index a new repository
 
 A public repository becomes searchable through the docs MCP server (`search_code`, `search_docs`) when its own CI writes its shards to the public store. `nymtech/nym-vpn-client` is the template: copy its `.github/indexer/` and its two workflows, then change the names and roots. Only public content goes in the public store.
