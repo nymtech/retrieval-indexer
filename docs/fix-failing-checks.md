@@ -1,10 +1,10 @@
 # Fix a failing MCP check
 
-Use this guide when the `mcp-checks` workflow fails: the issue "MCP checks failing" opens or gets a comment, a Zulip direct message arrives, or the `check` job of a pull request is red. Most fixes are in a producer repository (`nymtech/nym` or `nymtech/nym-vpn-client`), not in this one.
+Use this guide when the `mcp-checks` workflow fails: a Zulip direct message says "MCP checks failing", or the `check` job of a pull request is red. Most fixes are in a producer repository (`nymtech/nym` or `nymtech/nym-vpn-client`), not in this one.
 
 ## Find the failing checks
 
-1. Open the run from the issue, the Zulip message or the pull request. The run summary lists each check that failed or gave a note, and the chunk count of each shard and root.
+1. The Zulip message lists the first 10 failing checks. Open the run from its link, or from the pull request. The run summary lists each check that failed or gave a note, and the chunk count of each shard and root.
 2. Or print only the failures:
 
    ```sh
@@ -110,7 +110,7 @@ A probe that fails because retrieval got worse shows a real problem. Fix the ind
 
 ## After the fix
 
-If the fix was a store write, wait until the write ends. Then run the checks again. A passing run from a dispatch, the schedule or a push to `main` closes the issue and sends a Zulip message:
+If the fix was a store write, wait until the write ends. Then run the checks again. A run from a dispatch, the schedule or a push to `main` sends a Zulip message with the result:
 
 ```sh
 gh workflow run mcp-checks.yml -R nymtech/retrieval-indexer --ref main

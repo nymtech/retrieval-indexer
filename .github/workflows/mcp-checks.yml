@@ -2,13 +2,11 @@ name: mcp-checks
 
 # Runs each producer's probe file against the public docs MCP endpoint with the
 # package's runner (src/checks.ts). It blocks no other repository. On a schedule,
-# a dispatch or a push to main, a failure opens or updates one tracking issue, a
-# pass closes it, and each change of state sends a Zulip direct message. A
+# a dispatch or a push to main, each run sends a Zulip direct message: a failing
+# run lists its first 10 failing checks and links docs/fix-failing-checks.md, and a
+# passing run says so, so a quiet day means the workflow did not run. A
 # pull-request run only checks, so a runner change must keep every probe file
-# passing. The Zulip direct message goes out when the checks start failing,
-# when they pass again, and on every other passing run, so a quiet day means
-# the workflow did not run; a run that is still failing only comments on the
-# issue.
+# passing.
 #
 # Each producer keeps its probe files beside its index roots: nym in
 # documentation/mcp-probes/, nym-vpn-client in .github/indexer/mcp-probes.json.
@@ -66,6 +64,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       summary: ${{ steps.probes.outputs.summary }}
+      failures: ${{ steps.probes.outputs.failures }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -95,43 +94,24 @@ jobs:
           RC=0
           node dist/checks-cli.js "$ENDPOINT" "$NYM_PROBES/server.json" "$NYM_PROBES/retrieval.json" "$NYM_PROBES/retrieval-ts.json" "$VPN_PROBES" | tee "$RUNNER_TEMP/checks.txt" || RC=$?
           echo "summary=$(grep -E '^[0-9]+ passed, [0-9]+ failed' "$RUNNER_TEMP/checks.txt" | tail -1)" >> "$GITHUB_OUTPUT"
+          # The first 10 failing checks, each with its group heading, for the Zulip message.
+          {
+            echo "failures<<EOF_FAILURES"
+            # The limit is in awk, not head: a closed pipe would end the step under -e
+            # before the delimiter line. || true covers a run with no checks.txt.
+            awk '/^[^ ]/ { heading = $0 } /^  FAIL  / && n++ < 10 { sub(/^  FAIL  /, ""); print "- " heading ": " $0 }' "$RUNNER_TEMP/checks.txt" || true
+            echo "EOF_FAILURES"
+          } >> "$GITHUB_OUTPUT"
           exit "$RC"
 
   report:
     needs: check
-    if: always() && github.event_name != 'pull_request'
+    # Not on a cancelled run: a newer run replaced it and reports instead.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ${{ vars.REPORT_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
-    permissions:
-      issues: write
     steps:
-      - name: Open, update or close the tracking issue
-        id: issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ needs.check.result }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          TITLE="MCP checks failing"
-          OPEN=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
-          STATE=passing
-          if [ "$RESULT" = success ]; then
-            if [ -n "$OPEN" ]; then
-              gh issue close "$OPEN" -R "$GITHUB_REPOSITORY" -c "Passing again: $RUN_URL"
-              STATE=closed
-            fi
-          elif [ -n "$OPEN" ]; then
-            gh issue comment "$OPEN" -R "$GITHUB_REPOSITORY" -b "Still failing ($GITHUB_EVENT_NAME): $RUN_URL"
-            STATE=still
-          else
-            gh issue create -R "$GITHUB_REPOSITORY" -t "$TITLE" -b "The MCP checks against \`$ENDPOINT\` failed ($GITHUB_EVENT_NAME): $RUN_URL. The run summary lists each failing check. The next passing run closes this issue."
-            STATE=opened
-          fi
-          echo "state=$STATE" >> "$GITHUB_OUTPUT"
-
       - name: Send a Zulip direct message
-        if: steps.issue.outputs.state != 'still'
         continue-on-error: true
         env:
           ZULIP_SITE: ${{ secrets.ZULIP_SITE }}
@@ -139,8 +119,9 @@ jobs:
           ZULIP_BOT_API_KEY: ${{ secrets.ZULIP_BOT_API_KEY }}
           ZULIP_ALERT_TO: ${{ secrets.ZULIP_ALERT_TO }}
           ZULIP_CA_CERT: ${{ secrets.ZULIP_CA_CERT }}
-          STATE: ${{ steps.issue.outputs.state }}
+          RESULT: ${{ needs.check.result }}
           SUMMARY: ${{ needs.check.outputs.summary }}
+          FAILURES: ${{ needs.check.outputs.failures }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -158,11 +139,16 @@ jobs:
             CA=(--cacert "$RUNNER_TEMP/zulip-ca.pem")
           fi
           COUNTS="${SUMMARY:+ ($SUMMARY)}"
-          case "$STATE" in
-            opened) TEXT="MCP checks failing$COUNTS against $ENDPOINT ($GITHUB_EVENT_NAME): $RUN_URL" ;;
-            closed) TEXT="MCP checks passing again$COUNTS ($GITHUB_EVENT_NAME): $RUN_URL" ;;
-            *) TEXT="MCP checks passing$COUNTS ($GITHUB_EVENT_NAME): $RUN_URL" ;;
-          esac
+          if [ "$RESULT" = success ]; then
+            TEXT="MCP checks passing$COUNTS ($GITHUB_EVENT_NAME): $RUN_URL"
+          else
+            GUIDE="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/docs/fix-failing-checks.md"
+            TEXT="MCP checks failing$COUNTS against $ENDPOINT ($GITHUB_EVENT_NAME): $RUN_URL"
+            if [ -n "${FAILURES:-}" ]; then
+              TEXT="$TEXT"$'\n'"$FAILURES"
+            fi
+            TEXT="$TEXT"$'\n'"How to fix each failure: $GUIDE"
+          fi
           # The host is masked above, so Zulip's reply and curl's errors are safe to print.
           RC=0
           STATUS=$(curl -sS -o "$RUNNER_TEMP/zulip.json" -w '%{http_code}' --max-time 60 "${CA[@]}" -u "$ZULIP_BOT_EMAIL:$ZULIP_BOT_API_KEY" \
