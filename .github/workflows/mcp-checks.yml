@@ -93,7 +93,7 @@ jobs:
             echo "RETRIEVAL_STORE_READ_URL is not set; the store checks are skipped."
           fi
           RC=0
-          node dist/checks-cli.js "$ENDPOINT" "$NYM_PROBES/server.json" "$NYM_PROBES/retrieval.json" "$VPN_PROBES" | tee "$RUNNER_TEMP/checks.txt" || RC=$?
+          node dist/checks-cli.js "$ENDPOINT" "$NYM_PROBES/server.json" "$NYM_PROBES/retrieval.json" "$NYM_PROBES/retrieval-ts.json" "$VPN_PROBES" | tee "$RUNNER_TEMP/checks.txt" || RC=$?
           echo "summary=$(grep -E '^[0-9]+ passed, [0-9]+ failed' "$RUNNER_TEMP/checks.txt" | tail -1)" >> "$GITHUB_OUTPUT"
           exit "$RC"
 

@@ -189,6 +189,7 @@ The run summary gets a coverage table: the chunk count of each shard and root. A
 |---|---|---|---|
 | `nymtech/nym` | `nym/docs` | each push to `develop`, which nym.com/docs is built from | `documentation/mcp-probes/server.json`, `documentation/mcp-probes/retrieval.json` |
 | `nymtech/nym` | `nym/code` | each published `nym-binaries-v*` release, links at the tag | the same |
+| `nymtech/nym` | `nym-ts/code` (the npm packages, their examples and their wasm) | each push to `develop`, which releaserd publishes the npm packages from, links at `develop` | `documentation/mcp-probes/retrieval-ts.json` |
 | `nymtech/nym-vpn-client` | `nym-vpn-client/docs`, `nym-vpn-client/code` | each published `nym-vpn-v*` release, links at the tag | `.github/indexer/mcp-probes.json` |
 
 The `mcp-checks` workflow runs every producer's probe file, and the store checks, against `https://nym.com/docs/api/mcp` each day, on a dispatch, on a push to `main`, and on each pull request. It blocks no other repository. Outside pull requests, a failure opens or updates the issue "MCP checks failing", a pass closes it, and a Zulip direct message goes out when the checks start failing and on each passing run when the `ZULIP_*` secrets are set. The server can be self-hosted: see the workflow file for its CA, the runner, and the masking of its host name.
