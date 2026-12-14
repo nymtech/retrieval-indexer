@@ -326,6 +326,20 @@ A base id or a section URL returns the whole section. A part id such as `x~1` ma
 
 The [README](../README.md#check-a-deployed-mcp-endpoint) gives the probe file format, and [Store checks](../README.md#store-checks) gives the `store` block.
 
+## OpenSpec records
+
+`openspec.ts` reads OpenSpec specifications. It is separate from the chunkers: a requirement record is a unit that a producer commits to, with a stable id, and not a retrieval chunk.
+
+`requirementBlocks` reads a spec line by line with `fenceTracker`, so a heading inside a code fence is text. A line that starts with `### Requirement:` opens a block, and any other heading of level 1 to 3 closes it, so `#### Scenario:` blocks stay in the requirement they follow. A fence still open at the end of the file is an error, because it hides every heading after it.
+
+`buildRequirements` takes the number from the start of the title with one pattern for every producer: one or more upper-case prefix parts, `REQ`, five digits, then ` — `. The number becomes the id, so a title edit or a move to another spec keeps it. Numbers are unique across all the specs of a producer. The function never gives a number: each producer assigns them with its own tool and lock file, and the extractor only refuses a title without one. `level` is the first of MUST, SHALL, SHOULD and MAY that the title or body holds. `status` is `enforced` when the producer lists the id, and an enforced id that names no record is an error, so a renamed or deleted requirement cannot stay enforced in silence.
+
+The output is deterministic: specs in name order, records sorted by id, `JSON.stringify` of a fixed field order, one record on each line. So `checkOpenspec` can build the records again from the specs in codex and compare them with the committed file. A difference means the records in codex do not belong to the specs next to them, and the fix is a new push.
+
+`refs` is the exception. A producer authors edges from a requirement (for example to the threat-model property it realises) outside the spec text, so codex cannot build them again. `writeOpenspec` writes them from its `refs` option, `checkOpenspec` compares every other field and checks that `refs` is a list of `{ id, rel }`, and the codex archive check validates that each edge target exists.
+
+`writeOpenspec` builds first and writes only when there is no error. It then replaces both target folders in full, so a spec deleted in the producer leaves codex on the next push.
+
 ## Migrations
 
 The SQL files in `migrations/` are the schema. Two tools apply them:

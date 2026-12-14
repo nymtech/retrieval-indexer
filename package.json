@@ -42,6 +42,10 @@
       "types": "./dist/mdx.d.ts",
       "default": "./dist/mdx.js"
     },
+    "./openspec": {
+      "types": "./dist/openspec.d.ts",
+      "default": "./dist/openspec.js"
+    },
     "./store": {
       "types": "./dist/store.d.ts",
       "default": "./dist/store.js"
@@ -60,7 +64,8 @@
     }
   },
   "bin": {
-    "retrieval-mcp-check": "dist/checks-cli.js"
+    "retrieval-mcp-check": "dist/checks-cli.js",
+    "retrieval-openspec": "dist/openspec-cli.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
