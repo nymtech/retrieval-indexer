@@ -338,6 +338,107 @@ export function stripMdx(
 
 Removes imports, top-level JS statements, MDX comments, bare `{...}` lines and whole-line JSX tags from a body without frontmatter, and keeps fenced code as it is. `rewrite` runs on each line first. Then `values` replaces each `{IDENT}` it holds. `expand` gives the text for a whole-line tag, with the `ctx` that `context(content)` built once for the call. Returns the trimmed text, with runs of blank lines reduced to one.
 
+## openspec
+
+`@nymproject/retrieval-indexer/openspec`
+
+### `Level`
+
+```ts
+export type Level = 'MUST' | 'SHALL' | 'SHOULD' | 'MAY';
+```
+
+An RFC 2119 keyword that sets a requirement's level. A block with several takes the first in this order.
+
+### `RequirementBlock`
+
+```ts
+export interface RequirementBlock { title: string; body: string; line: number }
+```
+
+One `### Requirement:` block. `title` is the heading text with the number, `body` the trimmed text up to the next heading of level 1 to 3 (scenarios included), and `line` the 1-indexed line of the heading.
+
+### `RequirementRecord`
+
+```ts
+export interface RequirementRecord {
+  id: string; kind: 'prose'; authority: 'normative'; repo: string; path: string;
+  title: string; body: string; hash: string; refs: never[];
+  meta: { spec: string; number: string; level: Level | null; status: 'enforced' | 'approved' };
+}
+```
+
+One requirement as a record. `id` is `<repo>/openspec/<number>`, `path` is `openspec/specs/<spec>/spec.md` in the producer repository, `title` has no number, and `hash` is the sha256 of `body`. `refs` is always empty, so the type can be assigned to a producer's prose record type, which then adds its authored edges.
+
+### `BuildRequirementsOptions`
+
+```ts
+export interface BuildRequirementsOptions { repo: string; specsDir: string; enforced?: Iterable<string> }
+```
+
+`repo` names the producer, `specsDir` is the folder that holds `<spec>/spec.md`, and `enforced` lists the record ids whose status is `enforced`.
+
+### `requirementBlocks`
+
+```ts
+export function requirementBlocks(text: string): { blocks: RequirementBlock[]; errors: string[] }
+```
+
+Cuts one spec.md into its requirement blocks. CRLF reads as LF. A heading inside a fenced code block does not start or end a block. `errors` names a fence that never closes (no block after it is read), a `### Requirement:` heading with no space after the colon, and a level 1 to 3 heading that starts with the word requirement (any case) but not with `### Requirement: `.
+
+### `buildRequirements`
+
+```ts
+export function buildRequirements(options: BuildRequirementsOptions): { records: RequirementRecord[]; errors: string[] }
+```
+
+Reads each `<specsDir>/<spec>/spec.md` and returns one record for each requirement, sorted by id. Each title must start with `<PREFIX>-REQ-NNNNN — `, where the prefix is one or more upper-case parts other than `REQ`, such as `NYM` or `NYM-VPN`. Each error line starts with the repo and the spec path. The errors are: a missing `specsDir` or one with no spec, the faults of `requirementBlocks`, a spec with no `## Requirements` section or no requirement, a title with no number or a malformed one, a number already used in another block, and an enforced id that names no record. A block with an error gives no record.
+
+### `RequirementRef`
+
+```ts
+export interface RequirementRef { id: string; rel: string }
+```
+
+An authored edge from a requirement: the target record id and the relation.
+
+### `recordsJsonl`
+
+```ts
+export function recordsJsonl(records: ReadonlyArray<Omit<RequirementRecord, 'refs'> & { refs: readonly RequirementRef[] }>): string
+```
+
+One JSON record on each line, in the given order, with a final newline when there is a record. `writeOpenspec` writes this text and `checkOpenspec` compares with it.
+
+### `WriteOpenspecOptions`
+
+```ts
+export interface WriteOpenspecOptions extends BuildRequirementsOptions {
+  target: string;
+  refs?: ReadonlyMap<string, readonly RequirementRef[]>;
+}
+```
+
+`target` is the root of a codex checkout. `refs` maps a requirement id to the producer's authored edges from it.
+
+### `writeOpenspec`
+
+```ts
+export function writeOpenspec(options: WriteOpenspecOptions): { specs: number; records: number }
+```
+
+Replaces `openspec/<repo>/specs/` and `records/<repo>/` in the codex checkout with the producer's spec files and `records/<repo>/openspec.jsonl`, with `refs` as each record's refs. Throws before it changes anything when `buildRequirements` gives an error or a key of `refs` names no requirement. Returns the number of specs and records written.
+
+### `checkOpenspec`
+
+```ts
+export function checkOpenspec(root: string): { repos: string[]; errors: string[] }
+```
+
+The codex check. For each `openspec/<repo>/specs/` under `root`, builds the records with the enforced list of `snippets/<repo>/manifest.json` and compares them with `records/<repo>/openspec.jsonl`. Every field but `refs` must be equal, and the file must be in the form `recordsJsonl` writes, sorted by id. Returns the repositories it checked, and one error line for each fault: a `root` that is not a folder, an error of `buildRequirements`, a missing records file, a line that is not JSON, a record that is not an object with a `refs` list of `{ id, rel }`, records that differ (with the first differing ids), a file out of order, and a `records/<repo>/` with no specifications.
+
+The `retrieval-openspec` bin (`src/openspec-cli.ts`) is not in `exports`. The README [Push OpenSpec specifications to codex](../README.md#push-openspec-specifications-to-codex) section describes it.
+
 ## code-chunker
 
 `@nymproject/retrieval-indexer/code-chunker`

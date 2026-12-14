@@ -48,6 +48,7 @@ Each module is a separate export, so a read-only MCP server pulls in `search` an
 | `@nymproject/retrieval-indexer/walk` | source walk, file-size cap, fail-closed language gate, Markdown walk |
 | `@nymproject/retrieval-indexer/chunker` | Markdown docs chunker (heading-scoped, deep links) |
 | `@nymproject/retrieval-indexer/mdx` | MDX to plain text: frontmatter, partials, fence-aware strip |
+| `@nymproject/retrieval-indexer/openspec` | OpenSpec requirements as records keyed by their number, and their place in codex (`buildRequirements`, `writeOpenspec`, `checkOpenspec`); CLI `retrieval-openspec` |
 | `@nymproject/retrieval-indexer/code-chunker` | code chunker at tree-sitter item boundaries, test-code flag |
 | `@nymproject/retrieval-indexer/items` | tree-sitter item finder for Rust; the parser and doc rule the code chunker uses for Rust, TS/JS, Go and Python |
 | `@nymproject/retrieval-indexer/embed` | embedding providers, content-hash cache, bounded-concurrency batching |
@@ -222,6 +223,37 @@ A public repository becomes searchable through the docs MCP server (`search_code
 7. **Register it here.** Add the probe file's raw URL to the `mcp-checks` workflow and a row to the producer table above, in one pull request to this repository.
 
 8. **Name it in the MCP server.** In `nymtech/nym`, add the repository to the `search_code` and `search_docs` descriptions (`documentation/docs/lib/mcp/tools.ts`) and to the coverage on the use-with-ai pages.
+
+## Push OpenSpec specifications to codex
+
+A producer keeps its specifications in `openspec/specs/<spec>/spec.md`, and each requirement title starts with its number: `### Requirement: NYM-REQ-00001 — <title>`. The record of a requirement has the id `<repo>/openspec/<number>`, so a title edit keeps the id. The producer's own tooling gives the numbers. This package reads them and never assigns one.
+
+`retrieval-openspec push` writes a producer's specifications into a codex checkout:
+
+```sh
+retrieval-openspec push --target <codex checkout> --manifest .nym-codex/manifest.json
+```
+
+| Path in codex | Content |
+|---|---|
+| `openspec/<repo>/specs/<spec>/spec.md` | Each spec file as it is. The folder is replaced in full, so a deleted spec leaves codex |
+| `records/<repo>/openspec.jsonl` | One record for each requirement, sorted by id. The folder is replaced in full. The CLI writes no `refs`; a producer that has authored edges from its requirements passes them to `writeOpenspec` |
+| `snippets/<repo>/manifest.json` | `repo` and `github` from the producer manifest, `commit` (HEAD), and `enforced` |
+
+The producer manifest is a JSON file with `repo`, `github` (the repository's `https://github.com/` URL) and `enforced`, a list of requirement ids that the producer enforces. `--manifest` is a path inside the producer repository (`--root`, by default the repository of the current folder). `--target` is a path from the current folder. The push refuses uncommitted changes to `openspec/specs/` or to the manifest, because the codex manifest names HEAD. It writes nothing when a spec has an error:
+
+| Error | Fix |
+|---|---|
+| A title with no number, or a malformed one | Run the producer's id tool, or correct the title to `<PREFIX>-REQ-NNNNN — <title>` (a space, an em dash, a space) |
+| A number in two requirements | Give one of them a new number |
+| A spec with no `## Requirements` section or no requirement, or no spec at all | Add one, or remove the spec |
+| A heading that names a requirement but does not start with `### Requirement: ` | Correct the heading |
+| A code fence that never closes | Close it. The parser reads no requirement after an open fence |
+| An enforced id that names no requirement | Correct the id or remove it from the list |
+
+`retrieval-openspec check --root <codex checkout>` runs in codex. For each `openspec/<repo>/specs/`, it builds the records again with the enforced list of `snippets/<repo>/manifest.json`, and fails when `records/<repo>/openspec.jsonl` is missing, is not sorted by id with one record on each line, or differs in any field but `refs`. Each `refs` must be a list of `{ id, rel }`; the codex archive check validates their targets. It also fails on a `records/<repo>/` with no specifications, and on a `--root` that is not a folder. A codex with no `openspec/<repo>/specs/` passes, and the command says that it checked nothing. Both commands exit 1 on an error.
+
+A producer that also pushes other records calls `writeOpenspec` from its own push script, and writes its manifest itself.
 
 ## Develop
 
