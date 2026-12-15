@@ -255,6 +255,39 @@ The producer manifest is a JSON file with `repo`, `github` (the repository's `ht
 
 A producer that also pushes other records calls `writeOpenspec` from its own push script, and writes its manifest itself.
 
+### Publish to codex from CI
+
+`retrieval-openspec publish` takes a codex checkout that a push wrote into, and puts the push on codex `main`. A producer runs it in CI after a merge to its default branch:
+
+```sh
+GH_TOKEN=<codex token> retrieval-openspec publish --target <codex checkout> --repo <repo>
+```
+
+| Step | What it does | Stops when |
+|---|---|---|
+| Public list | Reads `.github/snippet-owners.json` at the checkout's HEAD | `<repo>` owns no `visibility: public` path. It pushes nothing |
+| Manifest | Reads `snippets/<repo>/manifest.json` from the working tree | `repo` is not `<repo>`, `github` is not `https://github.com/<owner>/<name>`, or `commit` is not a full commit. It pushes nothing |
+| Ancestor | Reads `snippets/<repo>/manifest.json` at HEAD and asks the GitHub compare API whether that commit is an ancestor of the new one | The commit is not an ancestor. It pushes nothing. When HEAD already holds the new commit, it exits 0 with no push |
+| Commit | Commits the working tree, with the message `<repo> <commit>` | The working tree changes a path that `<repo>` does not own. It pushes nothing |
+| Branch | Pushes the commit as `push/<repo>/<commit>` | |
+| Checks | Polls the check runs of the commit until `archive` and `owned-paths` from GitHub Actions complete, every 10 seconds for up to 8 minutes. Check runs from another app do not count | A check fails, does not complete, or the API fails 3 times in a row |
+| Fast-forward | Pushes the same commit to `main` with no force | `main` refuses the push and has not moved |
+| Retry | When `main` moved, reads the public list on the new `main` again, cherry-picks the change onto it and goes back to Branch, up to 3 tries | `<repo>` left the public list, a pick conflicts, or the third try fails |
+
+It deletes the push branch at the end, whether it passed or failed. It opens no pull request, because GitHub keeps the `refs/pull/*` ref of a pull request after its branch is deleted.
+
+| Requirement | Reason |
+|---|---|
+| The checkout is of codex `main` | `publish` commits on HEAD and pushes that commit to `main` with no force. Only a commit on top of `main` is a fast-forward |
+| The remote is HTTPS | `publish` gives `GH_TOKEN` to git as an HTTP header (`http.https://github.com/.extraheader`), which git sends only over HTTPS. An SSH deploy key would be a second secret, because the check runs and the compare call need a token. A token also has a Workflows permission to leave out, which a deploy key does not |
+| The checkout has a git identity | `git commit` fails without `user.name` and `user.email`, and a CI runner has none |
+| The checkout stores no credential (`persist-credentials: false`) | By default `actions/checkout` writes its token into the checkout's `.git/config`. The producer's push, and the dependencies it loads, run before `publish` and could read it there |
+| `publish` loads no third-party module | `GH_TOKEN` is in the process environment of `publish`, so each module that it loads can read it |
+| `GH_TOKEN` can push to codex, read its check runs, and compare commits in the producer repository | These are the push, the Checks step and the Ancestor step |
+| `GH_TOKEN` cannot write check runs or commit statuses | The codex ruleset accepts a commit when `archive` and `owned-paths` pass. A token that can write them could pass its own commit. The ruleset also requires both checks from the GitHub Actions app |
+
+Run one publish at a time for each producer, with a concurrency group. Two producers can publish at the same time: a cherry-pick does not conflict, because each producer changes only its own paths.
+
 ## Develop
 
 ```

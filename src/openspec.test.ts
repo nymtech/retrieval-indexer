@@ -199,7 +199,7 @@ describe('writeOpenspec and checkOpenspec', () => {
 describe('retrieval-openspec', () => {
   const run = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'ignore' });
 
-  it('pushes a committed producer into codex, writes the manifest, and the check passes', () => {
+  it('pushes a committed producer into codex, writes the manifest, and the check passes', async () => {
     const producer = tmp();
     const codex = tmp();
     specsWith({ x: SPEC }, path.join(producer, 'openspec', 'specs'));
@@ -208,18 +208,18 @@ describe('retrieval-openspec', () => {
     run(producer, 'init', '-q');
     run(producer, 'add', '.');
     run(producer, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'specs');
-    expect(main(['push', '--target', codex, '--manifest', '.nym-codex/manifest.json', '--root', producer])).toBe(0);
+    expect(await main(['push', '--target', codex, '--manifest', '.nym-codex/manifest.json', '--root', producer])).toBe(0);
     const manifest = JSON.parse(fs.readFileSync(path.join(codex, 'snippets', 'nym', 'manifest.json'), 'utf-8'));
     expect(manifest).toMatchObject({ repo: 'nym', github: 'https://github.com/nymtech/nym', enforced: [] });
     expect(manifest.commit).toMatch(/^[0-9a-f]{40}$/);
-    expect(main(['check', '--root', codex])).toBe(0);
+    expect(await main(['check', '--root', codex])).toBe(0);
 
     fs.appendFileSync(path.join(producer, 'openspec', 'specs', 'x', 'spec.md'), '\nedited\n');
-    expect(main(['push', '--target', codex, '--manifest', '.nym-codex/manifest.json', '--root', producer])).toBe(1);
+    expect(await main(['push', '--target', codex, '--manifest', '.nym-codex/manifest.json', '--root', producer])).toBe(1);
     run(producer, 'checkout', '--', '.');
     fs.writeFileSync(path.join(producer, 'manifest.json'), JSON.stringify({ repo: 'nym', github: 'nymtech/nym' }));
     run(producer, 'add', '.');
     run(producer, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'manifest');
-    expect(main(['push', '--target', codex, '--manifest', 'manifest.json', '--root', producer])).toBe(1);
+    expect(await main(['push', '--target', codex, '--manifest', 'manifest.json', '--root', producer])).toBe(1);
   });
 });
