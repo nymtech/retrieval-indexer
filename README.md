@@ -276,7 +276,15 @@ GH_TOKEN=<codex token> retrieval-openspec publish --target <codex checkout> --re
 
 It deletes the push branch at the end, whether it passed or failed. It opens no pull request, because GitHub keeps the `refs/pull/*` ref of a pull request after its branch is deleted.
 
-The checkout must be of codex `main` over HTTPS, with a git identity for the commit. Check it out with no stored credential (`persist-credentials: false`): `publish` gives `GH_TOKEN` to its own git pushes in the environment, so code that runs before it cannot read the token from the checkout. `publish` loads no third-party module. `GH_TOKEN` must be able to push to codex, read its check runs, and compare commits in the producer repository. It must not be able to write check runs or commit statuses, or it could pass its own commit.
+| Requirement | Reason |
+|---|---|
+| The checkout is of codex `main` | `publish` commits on HEAD and pushes that commit to `main` with no force. Only a commit on top of `main` is a fast-forward |
+| The remote is HTTPS | `publish` gives `GH_TOKEN` to git as an HTTP header (`http.https://github.com/.extraheader`), which git sends only over HTTPS. An SSH deploy key would be a second secret, because the check runs and the compare call need a token. A token also has a Workflows permission to leave out, which a deploy key does not |
+| The checkout has a git identity | `git commit` fails without `user.name` and `user.email`, and a CI runner has none |
+| The checkout stores no credential (`persist-credentials: false`) | By default `actions/checkout` writes its token into the checkout's `.git/config`. The producer's push, and the dependencies it loads, run before `publish` and could read it there |
+| `publish` loads no third-party module | `GH_TOKEN` is in the process environment of `publish`, so each module that it loads can read it |
+| `GH_TOKEN` can push to codex, read its check runs, and compare commits in the producer repository | These are the push, the Checks step and the Ancestor step |
+| `GH_TOKEN` cannot write check runs or commit statuses | The codex ruleset accepts a commit when `archive` and `owned-paths` pass. A token that can write them could pass its own commit. The ruleset also requires both checks from the GitHub Actions app |
 
 Run one publish at a time for each producer, with a concurrency group. Two producers can publish at the same time: a cherry-pick does not conflict, because each producer changes only its own paths.
 
