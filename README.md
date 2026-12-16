@@ -49,6 +49,7 @@ Each module is a separate export, so a read-only MCP server pulls in `search` an
 | `@nymproject/retrieval-indexer/chunker` | Markdown docs chunker (heading-scoped, deep links) |
 | `@nymproject/retrieval-indexer/mdx` | MDX to plain text: frontmatter, partials, fence-aware strip |
 | `@nymproject/retrieval-indexer/openspec` | OpenSpec requirements as records keyed by their number, and their place in codex (`buildRequirements`, `writeOpenspec`, `checkOpenspec`); CLI `retrieval-openspec` |
+| `@nymproject/retrieval-indexer/specifications` | The specifications tree of codex (`docs/specs/` in a producer, `specifications/<repo>/` in codex): the fixed tree, the frontmatter, the push copy and the checks (`checkSpecifications`, `writeSpecifications`, `checkCodexSpecifications`, `leafOf`) |
 | `@nymproject/retrieval-indexer/code-chunker` | code chunker at tree-sitter item boundaries, test-code flag |
 | `@nymproject/retrieval-indexer/items` | tree-sitter item finder for Rust; the parser and doc rule the code chunker uses for Rust, TS/JS, Go and Python |
 | `@nymproject/retrieval-indexer/embed` | embedding providers, content-hash cache, bounded-concurrency batching |
@@ -228,7 +229,7 @@ A public repository becomes searchable through the docs MCP server (`search_code
 
 A producer keeps its specifications in `openspec/specs/<spec>/spec.md`, and each requirement title starts with its number: `### Requirement: NYM-REQ-00001 — <title>`. The record of a requirement has the id `<repo>/openspec/<number>`, so a title edit keeps the id. The producer's own tooling gives the numbers. This package reads them and never assigns one.
 
-`retrieval-openspec push` writes a producer's specifications into a codex checkout:
+codex takes two sources from a producer: OpenSpec (`openspec/specs/`) and the specifications tree (`docs/specs/`, [below](#specifications-tree)). `retrieval-openspec push` writes each source that the producer has into a codex checkout, in one push:
 
 ```sh
 retrieval-openspec push --target <codex checkout> --manifest .nym-codex/manifest.json
@@ -238,9 +239,10 @@ retrieval-openspec push --target <codex checkout> --manifest .nym-codex/manifest
 |---|---|
 | `openspec/<repo>/specs/<spec>/spec.md` | Each spec file as it is. The folder is replaced in full, so a deleted spec leaves codex |
 | `records/<repo>/openspec.jsonl` | One record for each requirement, sorted by id. The folder is replaced in full. The CLI writes no `refs`; a producer that has authored edges from its requirements passes them to `writeOpenspec` |
-| `snippets/<repo>/manifest.json` | `repo` and `github` from the producer manifest, `commit` (HEAD), and `enforced` |
+| `specifications/<repo>/` | A copy of `docs/specs/`. The folder is replaced in full |
+| `snippets/<repo>/manifest.json` | `repo` and `github` from the producer manifest, `commit` (HEAD), and `enforced`. Written for every producer, because `publish` and the codex checks read the commit from it |
 
-The producer manifest is a JSON file with `repo`, `github` (the repository's `https://github.com/` URL) and `enforced`, a list of requirement ids that the producer enforces. `--manifest` is a path inside the producer repository (`--root`, by default the repository of the current folder). `--target` is a path from the current folder. The push refuses uncommitted changes to `openspec/specs/` or to the manifest, because the codex manifest names HEAD. It writes nothing when a spec has an error:
+The producer manifest is a JSON file with `repo`, `github` (the repository's `https://github.com/` URL) and `enforced`, a list of requirement ids that the producer enforces. `--manifest` is a path inside the producer repository (`--root`, by default the repository of the current folder). `--target` is a path from the current folder. The push refuses uncommitted changes to `openspec/specs/`, `docs/specs/` or the manifest, because the codex manifest names HEAD. It fails when the producer has neither source. It writes nothing when `docs/specs/` has an error (see the next section), or when a spec has an error:
 
 | Error | Fix |
 |---|---|
@@ -251,9 +253,28 @@ The producer manifest is a JSON file with `repo`, `github` (the repository's `ht
 | A code fence that never closes | Close it. The parser reads no requirement after an open fence |
 | An enforced id that names no requirement | Correct the id or remove it from the list |
 
-`retrieval-openspec check --root <codex checkout>` runs in codex. For each `openspec/<repo>/specs/`, it builds the records again with the enforced list of `snippets/<repo>/manifest.json`, and fails when `records/<repo>/openspec.jsonl` is missing, is not sorted by id with one record on each line, or differs in any field but `refs`. Each `refs` must be a list of `{ id, rel }`; the codex archive check validates their targets. It also fails on a `records/<repo>/` with no specifications, and on a `--root` that is not a folder. A codex with no `openspec/<repo>/specs/` passes, and the command says that it checked nothing. Both commands exit 1 on an error.
+`retrieval-openspec check --root <codex checkout>` runs in codex. For each `openspec/<repo>/specs/`, it builds the records again with the enforced list of `snippets/<repo>/manifest.json`, and fails when `records/<repo>/openspec.jsonl` is missing, is not sorted by id with one record on each line, or differs in any field but `refs`. Each `refs` must be a list of `{ id, rel }`; the codex archive check validates their targets. It also fails on a `records/<repo>/` with no specifications, and on a `--root` that is not a folder. A codex with no `openspec/<repo>/specs/` passes, and the command says that it checked nothing. Then it checks each `specifications/<repo>/` that `.github/snippet-owners.json` gives to a producer, as the next section describes. Both commands exit 1 on an error.
 
 A producer that also pushes other records calls `writeOpenspec` from its own push script, and writes its manifest itself.
+
+### Specifications tree
+
+`codex/taxonomy/` in codex defines the tree. Each producer keeps it in `docs/specs/`, and the push copies it to `specifications/<repo>/`. The id of a file is `<repo>/<path under docs/specs/, no extension>`.
+
+```sh
+retrieval-openspec specs init [--root <repo root>]               # writes the stub README into each leaf section that does not exist
+retrieval-openspec specs check --repo <name> [--root <repo root>] # checks docs/specs/ as the push does
+```
+
+| Rule | Error when |
+|---|---|
+| Tree | The root holds a file other than `README.md` (the hub) or a directory other than `intent/`, `structure/` and `behaviour/`. A part or a group holds a file, or a directory that is not one of its sections. A section is missing |
+| Leaf | A leaf section is empty, or holds the stub README beside other files. A leaf can hold folders, for example `behaviour/components/<component>/README.md` |
+| File type | A file is not `.md`, has no sibling `.md` with the same stem in its folder, and is not an image (`.png`, `.jpg`, `.svg`) that a page of its leaf links |
+| Frontmatter | A field other than `master` and `refs`. A `master` that is not one id, or that names this producer. A `refs` entry that is not `{ id, rel }`, or a `rel` outside `cites`, `relates-to`, `depends-on`, `realises`, `specialises`, `observes`, `mitigates`, `assessed-against` |
+| Id (codex only) | A page id that is also the id of a record in `records/*/` or `snippets/*/` |
+
+Targets give warnings, never errors. In a producer, the check looks up only a target in the producer's own tree (`<repo>/intent/`, `<repo>/structure/`, `<repo>/behaviour/`), because the other ids are in codex. In codex, a target must be a page or a record id. A `master` in another leaf section than its page also gives a warning. `leafOf(id)` gives the leaf section of an id, for a page that sits below its leaf.
 
 ### Publish to codex from CI
 
@@ -287,6 +308,34 @@ It deletes the push branch at the end, whether it passed or failed. It opens no 
 | `GH_TOKEN` cannot write check runs or commit statuses | The codex ruleset accepts a commit when `archive` and `owned-paths` pass. A token that can write them could pass its own commit. The ruleset also requires both checks from the GitHub Actions app |
 
 Run one publish at a time for each producer, with a concurrency group. Two producers can publish at the same time: a cherry-pick does not conflict, because each producer changes only its own paths.
+
+## Add a producer
+
+A producer is a public repository that pushes to codex. codex lists four: `nym`, `nym-vpn-client`, `nym.com` and `nym-vpn-api`.
+
+1. **Write the tree.** Run `retrieval-openspec specs init` at the top of the repository. Write `docs/specs/README.md` from the hub template in `codex/taxonomy/README.md`. Replace the stub of each section that has content with its pages. Run `retrieval-openspec specs check --repo <name>`.
+2. **Write the producer manifest.** `.nym-codex/manifest.json`: `{ "repo": "<name>", "github": "https://github.com/<owner>/<name>", "enforced": [] }`.
+3. **Get on the codex public list.** A codex pull request adds `snippets/<name>/` and `specifications/<name>/` to `.github/snippet-owners.json`, each with `"owner": "<name>"` and `"visibility": "public"`. With OpenSpec, it also adds `openspec/<name>/` and `records/<name>/`. A repository that is not public pushes nothing.
+4. **Add the secret.** `CODEX_PUSH_TOKEN`: a fine-grained token for codex only, with Contents read and write and Checks read, and no Workflows, Checks write or Commit statuses write.
+5. **Add the workflow.** On a push to the default branch that changes `docs/specs/**`, `openspec/specs/**` or the manifest:
+
+```yaml
+concurrency: { group: codex-push, cancel-in-progress: false }
+permissions: { contents: read }
+steps:
+  - uses: actions/checkout@v6
+    with: { persist-credentials: false }
+  - uses: actions/checkout@v6
+    with: { repository: nymtech/codex, token: "${{ secrets.CODEX_PUSH_TOKEN }}", path: codex, persist-credentials: false }
+  - run: npx -y -p github:nymtech/retrieval-indexer#v0.9.0 retrieval-openspec push --target codex --manifest .nym-codex/manifest.json
+  - run: |
+      git -C codex config user.name "github-actions[bot]"
+      git -C codex config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      npx -y -p github:nymtech/retrieval-indexer#v0.9.0 retrieval-openspec publish --target codex --repo <name>
+    env: { GH_TOKEN: "${{ secrets.CODEX_PUSH_TOKEN }}" }
+```
+
+Run `specs check` on each pull request that changes `docs/specs/**` too. `nym-vpn-client` (`.github/workflows/cd-codex-push.yml`, with the package pinned in `.github/indexer/`) and `nym` (`.github/workflows/codex-push.yml`) are worked examples.
 
 ## Develop
 

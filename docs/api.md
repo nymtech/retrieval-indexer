@@ -439,6 +439,59 @@ The codex check. For each `openspec/<repo>/specs/` under `root`, builds the reco
 
 The `retrieval-openspec` bin (`src/openspec-cli.ts`) is not in `exports`. The README [Push OpenSpec specifications to codex](../README.md#push-openspec-specifications-to-codex) section describes it.
 
+## specifications
+
+`@nymproject/retrieval-indexer/specifications`
+
+The specifications tree of codex. The README [Specifications tree](../README.md#specifications-tree) section gives the rules.
+
+### `LEAVES`, `PARTS`, `RELS`
+
+`LEAVES` lists the 30 leaf sections, each as `{ path, name, filledFrom }` (`intent/five-ws/why`, `Why`, `documents`), in the order of the tree. `PARTS` is `intent`, `structure`, `behaviour`. `RELS` is the closed relation list of `refs`.
+
+### `leafOf`
+
+```ts
+export function leafOf(id: string): string | undefined
+```
+
+The leaf section of an id: the leaf path that the id after `<repo>/` equals or starts with. `nym/behaviour/components/tunnel/README` gives `behaviour/components`. Undefined for an id outside the tree.
+
+### `stubReadme`, `initSpecifications`
+
+```ts
+export function stubReadme(leaf: Leaf): string
+export function initSpecifications(dir: string): string[]
+```
+
+`stubReadme` gives the stub README text of a leaf. `initSpecifications` writes it into each leaf of `dir` that does not exist, and returns those leaves.
+
+### `readSpecifications`, `checkSpecifications`, `targetWarnings`
+
+```ts
+export function readSpecifications(o: { dir: string; repo: string; label: string }): { pages: SpecPage[]; errors: string[] }
+export function checkSpecifications(o: { dir: string; repo: string; label: string }): { pages: SpecPage[]; errors: string[]; warnings: string[] }
+export function targetWarnings(pages: readonly SpecPage[], repo: string, label: string, known?: ReadonlySet<string>): string[]
+```
+
+`readSpecifications` checks the tree, the file types and the frontmatter, and returns each `.md` file as a `SpecPage` (`id`, `file`, `leaf`, `master`, `refs`). Error lines name the file under `label`. `targetWarnings` warns on a target that is not a page or in `known`; with no `known`, it looks up only targets in the producer's own tree. `checkSpecifications` is both, for a producer.
+
+### `writeSpecifications`
+
+```ts
+export function writeSpecifications(o: { repo: string; dir: string; target: string }): { pages: number; warnings: string[] }
+```
+
+Replaces `specifications/<repo>/` in the codex checkout with a copy of `dir`. Throws before it changes anything when `checkSpecifications` gives an error.
+
+### `checkCodexSpecifications`
+
+```ts
+export function checkCodexSpecifications(root: string): { repos: string[]; errors: string[]; warnings: string[] }
+```
+
+The codex check. Checks each `specifications/<repo>/` that `.github/snippet-owners.json` gives to a producer, so the codex-owned trees beside them are left alone. Also fails on a page id that is a record id in `records/*/` or `snippets/*/`. Targets are looked up across every page and record id in codex. `retrieval-openspec check` runs it after `checkOpenspec`.
+
 ## code-chunker
 
 `@nymproject/retrieval-indexer/code-chunker`
