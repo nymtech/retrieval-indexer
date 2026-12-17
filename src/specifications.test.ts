@@ -62,6 +62,12 @@ describe('the tree', () => {
     );
   });
 
+  it('names the page of a link target that is not a valid URI', () => {
+    const dir = tree();
+    fill(dir, 'behaviour/flows', { 'connect.md': '# Connect\n\n![full](100%.png)\n' });
+    expect(check(dir).errors).toEqual(['docs/specs/behaviour/flows/connect.md: the link target 100%.png is not a valid URI; encode "%" as %25']);
+  });
+
   it('allows pages below a leaf, and fails on a stub beside a page', () => {
     const dir = tree();
     fill(dir, 'behaviour/components', { 'README.md': '# Components\n', 'tunnel/README.md': '# Tunnel\n' });
@@ -78,6 +84,8 @@ describe('the tree', () => {
       'api.yaml': 'openapi: 3.1.0\n',
       'api.md': '# API\n',
       'img/map.png': 'png',
+      'shot.png': 'png',
+      'shot.md': '# Screenshot\n',
       'stray.svg': 'svg',
       'orphan.proto': 'syntax = "proto3";\n',
       'notes.txt': 'x',
@@ -183,6 +191,30 @@ describe('retrieval-openspec with docs/specs', () => {
     expect(await main(['push', '--target', codex, '--manifest', '.nym-codex/manifest.json', '--root', producer])).toBe(1);
     fs.mkdirSync(path.join(producer, 'docs', 'specs', 'intent', 'extra'));
     expect(await main(['specs', 'check', '--repo', 'nym.com', '--root', producer])).toBe(1);
+  });
+
+  it('removes the codex paths of a source that the producer does not have', async () => {
+    const producer = tmp();
+    const codex = tmp();
+    fs.mkdirSync(path.join(producer, 'openspec', 'specs', 'x'), { recursive: true });
+    fs.writeFileSync(path.join(producer, 'openspec', 'specs', 'x', 'spec.md'), '## Requirements\n\n### Requirement: NYM-REQ-00001 — A thing\n\nIt MUST hold.\n');
+    fs.writeFileSync(path.join(producer, 'manifest.json'), JSON.stringify({ repo: 'nym', github: 'https://github.com/nymtech/nym' }));
+    run(producer, 'init', '-q');
+    run(producer, 'add', '.');
+    run(producer, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'm');
+    fs.mkdirSync(path.join(codex, 'specifications', 'nym', 'intent'), { recursive: true });
+    expect(await main(['push', '--target', codex, '--manifest', 'manifest.json', '--root', producer])).toBe(0);
+    expect(fs.existsSync(path.join(codex, 'specifications', 'nym'))).toBe(false);
+    expect(fs.existsSync(path.join(codex, 'records', 'nym', 'openspec.jsonl'))).toBe(true);
+
+    run(producer, 'rm', '-rq', 'openspec');
+    tree(path.join(producer, 'docs', 'specs'));
+    run(producer, 'add', '.');
+    run(producer, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'm');
+    expect(await main(['push', '--target', codex, '--manifest', 'manifest.json', '--root', producer])).toBe(0);
+    expect(fs.existsSync(path.join(codex, 'openspec', 'nym', 'specs'))).toBe(false);
+    expect(fs.existsSync(path.join(codex, 'records', 'nym'))).toBe(false);
+    expect(fs.existsSync(path.join(codex, 'specifications', 'nym', 'README.md'))).toBe(true);
   });
 
   it('refuses a producer with neither source', async () => {

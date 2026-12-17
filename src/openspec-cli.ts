@@ -68,15 +68,20 @@ async function push(flag: (name: string) => string | undefined): Promise<void> {
     const { errors } = checkSpecifications({ dir: docsSpecs, repo: manifest.repo, label: 'docs/specs' });
     if (errors.length) throw new Error(`docs/specs/ has errors:\n${errors.join('\n')}`);
   }
+  // A source that the producer no longer has leaves codex too: its paths are removed, as a deleted file inside a source is.
   if (fs.existsSync(specsDir)) {
     const { writeOpenspec } = await import('./openspec.js');
     const written = writeOpenspec({ repo: manifest.repo, specsDir, enforced: manifest.enforced, target: out });
     console.log(`openspec/${manifest.repo}/specs/: ${written.specs} specifications; records/${manifest.repo}/openspec.jsonl: ${written.records} records`);
+  } else {
+    for (const gone of [path.join(out, 'openspec', manifest.repo, 'specs'), path.join(out, 'records', manifest.repo)]) fs.rmSync(gone, { recursive: true, force: true });
   }
   if (fs.existsSync(docsSpecs)) {
     const written = writeSpecifications({ repo: manifest.repo, dir: docsSpecs, target: out });
     for (const w of written.warnings) console.warn(`warning: ${w}`);
     console.log(`specifications/${manifest.repo}/: ${written.pages} pages`);
+  } else {
+    fs.rmSync(path.join(out, 'specifications', manifest.repo), { recursive: true, force: true });
   }
   const snippets = path.join(out, 'snippets', manifest.repo);
   fs.mkdirSync(snippets, { recursive: true });

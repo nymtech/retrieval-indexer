@@ -119,12 +119,18 @@ function filesUnder(dir: string, label: string, errors: string[]): string[] {
   return out.sort();
 }
 
-/** The relative link targets of a page, resolved against the page's directory. */
-function linkedFiles(page: string, text: string): string[] {
+/** The relative link targets of a page, resolved against the page's directory. A target that is not a valid URI is an error that names the page. */
+function linkedFiles(page: string, text: string, at: string, errors: string[]): string[] {
   const targets = [...text.matchAll(/\]\(\s*<?([^)\s>]+)/g), ...text.matchAll(/\bsrc=["']([^"']+)["']/g)].map((m) => m[1]);
-  return targets
-    .filter((t) => !/^[a-z][a-z0-9+.-]*:/i.test(t) && !t.startsWith('/') && !t.startsWith('#'))
-    .map((t) => path.posix.normalize(path.posix.join(path.posix.dirname(page), decodeURI(t.split(/[?#]/)[0]))));
+  const out: string[] = [];
+  for (const t of targets.filter((t) => !/^[a-z][a-z0-9+.-]*:/i.test(t) && !t.startsWith('/') && !t.startsWith('#'))) {
+    try {
+      out.push(path.posix.normalize(path.posix.join(path.posix.dirname(page), decodeURI(t.split(/[?#]/)[0]))));
+    } catch {
+      errors.push(`${at}: the link target ${t} is not a valid URI; encode "%" as %25`);
+    }
+  }
+  return out;
 }
 
 function readPage(o: ReadSpecificationsOptions, file: string, leaf: string | undefined, errors: string[]): SpecPage {
@@ -164,8 +170,8 @@ function readPage(o: ReadSpecificationsOptions, file: string, leaf: string | und
  *   holds its fixed child directories and no files; every leaf exists;
  * - a leaf is not empty, and holds the stub README only when it holds nothing else;
  * - a file is `.md`; a file of another type has a sibling `.md` with the same
- *   stem in its directory; an image (`.png`, `.jpg`, `.svg`) is linked from a
- *   page of its leaf;
+ *   stem in its directory, or is an image (`.png`, `.jpg`, `.svg`) that a page
+ *   of its leaf links;
  * - frontmatter has only `master` (one id of another producer) and `refs`
  *   (`{ id, rel }`, `rel` from `RELS`).
  * Targets are not looked up here (`targetWarnings`).
@@ -200,13 +206,13 @@ export function readSpecifications(o: ReadSpecificationsOptions): { pages: SpecP
     const linked = new Set<string>();
     for (const file of files.filter((f) => f.endsWith('.md'))) {
       pages.push(readPage(o, `${leaf}/${file}`, leaf, errors));
-      for (const target of linkedFiles(file, fs.readFileSync(path.join(o.dir, leaf, file), 'utf-8'))) linked.add(target);
+      for (const target of linkedFiles(file, fs.readFileSync(path.join(o.dir, leaf, file), 'utf-8'), `${o.label}/${leaf}/${file}`, errors)) linked.add(target);
     }
     for (const file of files.filter((f) => !f.endsWith('.md'))) {
       const ext = path.posix.extname(file).toLowerCase();
       const sibling = `${path.posix.join(path.posix.dirname(file), path.posix.parse(file).name)}.md`;
-      if (IMAGES.has(ext) ? !linked.has(file) : !files.includes(sibling)) {
-        errors.push(`${o.label}/${leaf}/${file}: ${IMAGES.has(ext) ? 'an image that no page of its leaf links' : `not a page; a file other than .md needs ${path.posix.basename(sibling)} beside it`}`);
+      if (!files.includes(sibling) && !(IMAGES.has(ext) && linked.has(file))) {
+        errors.push(`${o.label}/${leaf}/${file}: ${IMAGES.has(ext) ? `an image with no ${path.posix.basename(sibling)} beside it, which no page of its leaf links` : `not a page; a file other than .md needs ${path.posix.basename(sibling)} beside it`}`);
       }
     }
   };
