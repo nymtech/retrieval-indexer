@@ -36,9 +36,11 @@ function codex(seed: Record<string, string> = {}): { origin: string; target: str
   return { origin, target };
 }
 
-const run = (id: number, name: string, conclusion: string, slug = 'github-actions') => ({ id, name, status: 'completed', conclusion, app: { slug } });
-const passing = (status = 'ahead'): Api => async (route) =>
-  route.includes('/compare/') ? { status } : { check_runs: CODEX_CHECKS.map((name, id) => run(id, name, 'success')) };
+const job = (id: number, name: string, conclusion: string) => ({ id, name, status: 'completed', conclusion });
+/** One workflow run for any commit, with the given jobs. */
+const actions = (jobs: ReturnType<typeof job>[], status = 'ahead'): Api => async (route) =>
+  route.includes('/compare/') ? { status } : route.includes('/jobs') ? { jobs } : { workflow_runs: [{ id: 1 }] };
+const passing = (status = 'ahead'): Api => actions(CODEX_CHECKS.map((name, id) => job(id, name, 'success')), status);
 const heads = (origin: string): string[] => git(origin, 'for-each-ref', '--format=%(refname)', 'refs/heads').split('\n');
 const options = { repo: 'nym', codex: 'nymtech/codex', pollMs: 1, timeoutMs: 1000 };
 
@@ -90,7 +92,7 @@ describe('publish', () => {
 
   it('deletes the push branch and leaves main when a check fails', async () => {
     const { origin, target } = codex();
-    const failing: Api = async () => ({ check_runs: [run(2, 'archive', 'failure')] });
+    const failing = actions([job(1, 'archive', 'success'), job(2, 'archive', 'failure'), job(3, 'owned-paths', 'success')]);
     await expect(publish({ ...options, target, api: failing })).rejects.toThrow('archive failure');
     expect(heads(origin)).toEqual(['refs/heads/main']);
     expect(git(origin, 'log', '-1', '--format=%s', 'main')).toBe('seed');
@@ -112,16 +114,17 @@ describe('publish', () => {
       return passing()(route);
     };
     await expect(publish({ ...options, target, api })).resolves.toContain(`nym ${NEW}`);
-    expect(checked).toHaveLength(2);
-    expect(checked[1]).toContain(git(origin, 'rev-parse', 'main'));
+    const runs = checked.filter((r) => r.includes('head_sha='));
+    expect(runs).toHaveLength(2);
+    expect(runs[1]).toContain(`head_sha=${git(origin, 'rev-parse', 'main')}&event=push`);
     expect(git(origin, 'log', '--format=%s', 'main').split('\n')).toEqual([`nym ${NEW}`, 'vpn', 'seed']);
     expect(heads(origin)).toEqual(['refs/heads/main']);
   });
 
-  it('counts only check runs from GitHub Actions, and waits for them', async () => {
+  it('waits for both jobs in the workflow runs of the commit', async () => {
     const { origin, target } = codex();
-    const forged: Api = async () => ({ check_runs: CODEX_CHECKS.map((name, id) => run(id, name, 'success', 'other-app')) });
-    await expect(publish({ ...options, target, api: forged, timeoutMs: 20 })).rejects.toThrow('did not complete');
+    const partial = actions([job(1, 'archive', 'success'), job(2, 'other', 'success')]);
+    await expect(publish({ ...options, target, api: partial, timeoutMs: 20 })).rejects.toThrow('did not complete');
     expect(heads(origin)).toEqual(['refs/heads/main']);
     expect(git(origin, 'log', '-1', '--format=%s', 'main')).toBe('seed');
   });
