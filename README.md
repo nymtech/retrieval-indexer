@@ -291,7 +291,7 @@ GH_TOKEN=<codex token> retrieval-openspec publish --target <codex checkout> --re
 | Ancestor | Reads `snippets/<repo>/manifest.json` at HEAD and asks the GitHub compare API whether that commit is an ancestor of the new one | The commit is not an ancestor. It pushes nothing. When HEAD already holds the new commit, it exits 0 with no push |
 | Commit | Commits the working tree, with the message `<repo> <commit>` | The working tree changes a path that `<repo>` does not own. It pushes nothing |
 | Branch | Pushes the commit as `push/<repo>/<commit>` | |
-| Checks | Polls the check runs of the commit until `archive` and `owned-paths` from GitHub Actions complete, every 10 seconds for up to 8 minutes. Check runs from another app do not count | A check fails, does not complete, or the API fails 3 times in a row |
+| Checks | Polls the GitHub Actions runs of the commit (push event) and their jobs until the jobs `archive` and `owned-paths` complete, every 10 seconds for up to 8 minutes. It reads workflow runs, not check runs: a fine-grained token cannot read check runs, and only GitHub Actions creates workflow runs, so another app's check runs do not count | A job fails, does not complete, or the API fails 3 times in a row |
 | Fast-forward | Pushes the same commit to `main` with no force | `main` refuses the push and has not moved |
 | Retry | When `main` moved, reads the public list on the new `main` again, cherry-picks the change onto it and goes back to Branch, up to 3 tries | `<repo>` left the public list, a pick conflicts, or the third try fails |
 
@@ -300,11 +300,11 @@ It deletes the push branch at the end, whether it passed or failed. It opens no 
 | Requirement | Reason |
 |---|---|
 | The checkout is of codex `main` | `publish` commits on HEAD and pushes that commit to `main` with no force. Only a commit on top of `main` is a fast-forward |
-| The remote is HTTPS | `publish` gives `GH_TOKEN` to git as an HTTP header (`http.https://github.com/.extraheader`), which git sends only over HTTPS. An SSH deploy key would be a second secret, because the check runs and the compare call need a token. A token also has a Workflows permission to leave out, which a deploy key does not |
+| The remote is HTTPS | `publish` gives `GH_TOKEN` to git as an HTTP header (`http.https://github.com/.extraheader`), which git sends only over HTTPS. An SSH deploy key would be a second secret, because the workflow runs and the compare call need a token. A token also has a Workflows permission to leave out, which a deploy key does not |
 | The checkout has a git identity | `git commit` fails without `user.name` and `user.email`, and a CI runner has none |
 | The checkout stores no credential (`persist-credentials: false`) | By default `actions/checkout` writes its token into the checkout's `.git/config`. The producer's push, and the dependencies it loads, run before `publish` and could read it there |
 | `publish` loads no third-party module | `GH_TOKEN` is in the process environment of `publish`, so each module that it loads can read it |
-| `GH_TOKEN` can push to codex, read its check runs, and compare commits in the producer repository | These are the push, the Checks step and the Ancestor step |
+| `GH_TOKEN` can push to codex, read its Actions runs, and compare commits in the producer repository | These are the push, the Checks step and the Ancestor step |
 | `GH_TOKEN` cannot write check runs or commit statuses | The codex ruleset accepts a commit when `archive` and `owned-paths` pass. A token that can write them could pass its own commit. The ruleset also requires both checks from the GitHub Actions app |
 
 Run one publish at a time for each producer, with a concurrency group. Two producers can publish at the same time: a cherry-pick does not conflict, because each producer changes only its own paths.
@@ -316,7 +316,7 @@ A producer is a public repository that pushes to codex. codex lists four: `nym`,
 1. **Write the tree.** Run `retrieval-openspec specs init` at the top of the repository. Write `docs/specs/README.md` from the hub template in `codex/taxonomy/README.md`. Replace the stub of each section that has content with its pages. Run `retrieval-openspec specs check --repo <name>`.
 2. **Write the producer manifest.** `.nym-codex/manifest.json`: `{ "repo": "<name>", "github": "https://github.com/<owner>/<name>", "enforced": [] }`.
 3. **Get on the codex public list.** A codex pull request adds `snippets/<name>/` and `specifications/<name>/` to `.github/snippet-owners.json`, each with `"owner": "<name>"` and `"visibility": "public"`. With OpenSpec, it also adds `openspec/<name>/` and `records/<name>/`. A repository that is not public pushes nothing.
-4. **Add the secret.** `CODEX_PUSH_TOKEN`: a fine-grained token for codex only, with Contents read and write and Checks read, and no Workflows, Checks write or Commit statuses write.
+4. **Add the secret.** `CODEX_PUSH_TOKEN`: a fine-grained token for codex only, with Contents read and write and Actions read, and no Workflows or Commit statuses write.
 5. **Add the workflow.** On a push to the default branch that changes `docs/specs/**`, `openspec/specs/**` or the manifest:
 
 ```yaml
@@ -327,11 +327,11 @@ steps:
     with: { persist-credentials: false }
   - uses: actions/checkout@v6
     with: { repository: nymtech/codex, token: "${{ secrets.CODEX_PUSH_TOKEN }}", path: codex, persist-credentials: false }
-  - run: npx -y -p github:nymtech/retrieval-indexer#v0.9.0 retrieval-openspec push --target codex --manifest .nym-codex/manifest.json
+  - run: npx -y -p github:nymtech/retrieval-indexer#v0.9.1 retrieval-openspec push --target codex --manifest .nym-codex/manifest.json
   - run: |
       git -C codex config user.name "github-actions[bot]"
       git -C codex config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-      npx -y -p github:nymtech/retrieval-indexer#v0.9.0 retrieval-openspec publish --target codex --repo <name>
+      npx -y -p github:nymtech/retrieval-indexer#v0.9.1 retrieval-openspec publish --target codex --repo <name>
     env: { GH_TOKEN: "${{ secrets.CODEX_PUSH_TOKEN }}" }
 ```
 

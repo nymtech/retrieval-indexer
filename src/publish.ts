@@ -16,13 +16,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-/** The codex jobs that must pass on a push commit. A ruleset on codex `main` requires the same names. */
+/** The codex jobs that must pass on a push commit. A ruleset on codex `main` requires check runs with the same names from GitHub Actions. */
 export const CODEX_CHECKS = ['archive', 'owned-paths'];
 
-/** Only check runs from GitHub Actions count: a credential that can write check runs must not pass its own commit. */
-const CHECKS_APP = 'github-actions';
-
-/** GET on the GitHub REST API: the route without the host, for example `repos/o/r/commits/<sha>/check-runs`. */
+/** GET on the GitHub REST API: the route without the host, for example `repos/o/r/actions/runs/<id>/jobs`. */
 export type Api = (route: string) => Promise<unknown>;
 
 export function githubApi(token: string): Api {
@@ -41,7 +38,7 @@ export interface PublishOptions {
   target: string;
   /** The producer's name in codex, for example `nym`. */
   repo: string;
-  /** codex as `owner/name`, for the check runs. */
+  /** codex as `owner/name`, for the workflow runs. */
   codex: string;
   api: Api;
   /** Authenticates the git pushes to `origin` over HTTPS. The checkout itself keeps no credential. */
@@ -58,12 +55,11 @@ interface Owner {
   visibility: string;
 }
 
-interface CheckRun {
+interface Job {
   id: number;
   name: string;
   status: string;
   conclusion: string | null;
-  app: { slug: string } | null;
 }
 
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -155,24 +151,33 @@ export async function publish(o: PublishOptions): Promise<string> {
   }
 }
 
+/**
+ * Waits for the codex jobs through the Actions API. A fine-grained token cannot
+ * read check runs, and reads workflow runs with Actions read. Only GitHub
+ * Actions creates workflow runs, so a credential that can write check runs
+ * cannot pass its own commit here.
+ */
 async function waitForChecks(o: PublishOptions, sha: string): Promise<void> {
   const timeoutMs = o.timeoutMs ?? 8 * 60_000;
   const deadline = Date.now() + timeoutMs;
   let errors = 0;
   for (;;) {
-    let runs: CheckRun[] = [];
+    let jobs: Job[] = [];
     try {
-      runs = ((await o.api(`repos/${o.codex}/commits/${sha}/check-runs?per_page=100`)) as { check_runs: CheckRun[] }).check_runs;
+      const { workflow_runs: runs } = (await o.api(`repos/${o.codex}/actions/runs?head_sha=${sha}&event=push&per_page=100`)) as { workflow_runs: { id: number }[] };
+      const found: Job[] = [];
+      // The jobs of each run's latest attempt: a rerun replaces them.
+      for (const run of runs) found.push(...((await o.api(`repos/${o.codex}/actions/runs/${run.id}/jobs?per_page=100`)) as { jobs: Job[] }).jobs);
+      jobs = found;
       errors = 0;
     } catch (e) {
       // One failed request does not end the wait. Three in a row do.
       if (++errors >= 3) throw e;
     }
-    // A rerun adds a check run with the same name: the latest one counts.
-    const latest = CODEX_CHECKS.map((name) => runs.filter((r) => r.name === name && r.app?.slug === CHECKS_APP).sort((a, b) => b.id - a.id)[0]);
-    const failed = latest.filter((r) => r?.status === 'completed' && r.conclusion !== 'success');
-    if (failed.length) throw new Error(`codex checks failed on ${sha}: ${failed.map((r) => `${r?.name} ${r?.conclusion}`).join(', ')}`);
-    if (latest.every((r) => r?.status === 'completed')) return;
+    const latest = CODEX_CHECKS.map((name) => jobs.filter((j) => j.name === name).sort((a, b) => b.id - a.id)[0]);
+    const failed = latest.filter((j) => j?.status === 'completed' && j.conclusion !== 'success');
+    if (failed.length) throw new Error(`codex checks failed on ${sha}: ${failed.map((j) => `${j?.name} ${j?.conclusion}`).join(', ')}`);
+    if (latest.every((j) => j?.status === 'completed')) return;
     if (Date.now() > deadline) throw new Error(`codex checks on ${sha} did not complete in ${timeoutMs / 1000} s`);
     await sleep(o.pollMs ?? 10_000);
   }
